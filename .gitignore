@@ -1,0 +1,25 @@
+# ── 음성 데이터 (절대 커밋 금지) ──
+# 참가자 동의 범위는 "연구용 PC 로컬 저장"이다. 공개 저장소에 올라가면 동의 위반이다.
+data/
+data_quarantine/
+inbox/
+backup/
+dataset/
+*.wav
+*.zip
+
+# ── 빌드·의존성 ──
+node_modules/
+dist/
+tsconfig.tsbuildinfo
+.venv/
+__pycache__/
+*.pyc
+
+# ── 로컬 설정 ──
+.env
+.env.local
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

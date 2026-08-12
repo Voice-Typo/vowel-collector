@@ -1,0 +1,53 @@
+name: deploy
+
+# main 에 push 하면 GitHub Pages 로 빌드·배포한다.
+# 저장소 이름을 그대로 읽어 BASE_PATH 를 주입하므로 vite.config.ts 는 건드릴 필요가 없다.
+# (Pages 는 https://{user}.github.io/{repo}/ 하위 경로로 서빙되기 때문에
+#  base 를 맞추지 않으면 자산 경로가 전부 404 가 된다.)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 배포는 한 번에 하나만. 연달아 push 해도 순서가 꼬이지 않게 한다.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      # .env.local 은 저장소에 없다(gitignore). 따라서 공개 빌드에는
+      # API 주소도 접속 코드도 박히지 않는다 — 참가자 링크의 ?api=&code= 로만 넘긴다.
+      - name: Build
+        run: BASE_PATH="/${GITHUB_REPOSITORY#*/}/" npm run build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
