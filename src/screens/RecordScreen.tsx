@@ -251,6 +251,8 @@ export function RecordScreen({
         take.stats.medianF0Hz === null ? null : round(take.stats.medianF0Hz, 1),
       peakAmplitude: round(take.stats.peak, 4),
       rmsMean: round(take.stats.rmsMean, 5),
+      hfRatio:
+        take.stats.hfRatio === null ? null : Number(take.stats.hfRatio.toPrecision(3)),
       recordedAt: new Date().toISOString(),
       qcPassed: take.quality.ok,
     };

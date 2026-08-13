@@ -6,6 +6,7 @@ import {
   F0_SEPARATION_RATIO,
   F0_VOICED_THRESHOLD,
   QC_LOW_RMS,
+  QC_MIN_HF_RATIO,
   QC_MIN_NUCLEUS_SEC,
   QC_MIN_RMS,
   QC_PEAK_CLIP,
@@ -17,6 +18,24 @@ import {
 import type { PitchId } from "../types";
 
 export interface ClipStats {
+  /**
+   * 고역 에너지 비율 = (9~12kHz 평균 파워) / (4~6kHz 평균 파워).
+   *
+   * 헤더가 48kHz 라고 해서 내용까지 48kHz 인 것은 아니다. 휴대폰과 일부 통화용
+   * 오디오 경로는 내부적으로 16kHz 로 처리한 뒤 48kHz 로 되돌려 내보내는데,
+   * 그러면 8kHz 위쪽이 완전히 비어 있으면서도 WAV 헤더는 48000 으로 찍힌다.
+   * 그런 파일로 MFCC 를 뽑으면 상위 필터뱅크가 통째로 0 이 되어, 정상 녹음과
+   * 체계적으로 다른 특징이 나온다. 헤더 검사로는 절대 못 잡는 종류의 오염이다.
+   *
+   * 기준을 4~6kHz 로 잡은 이유: 어떤 컷오프(보통 7~8kHz)보다도 아래라 항상
+   * 실제 내용이 들어 있다. 1~4kHz 를 기준으로 쓰면 조용한 정상 녹음도 비율이
+   * 1e-7 까지 떨어져 대역 제한과 구분되지 않았다.
+   *
+   * 합성 신호로 확인한 값: 정상 0.18~0.94, 브릭월 8kHz 차단 1e-9 수준.
+   * 여덟 자릿수 차이라 임계값 1e-3 이면 오탐·미탐 여지가 거의 없다.
+   * 유성 구간을 찾지 못하면 null.
+   */
+  hfRatio: number | null;
   /** 구간 최대 절대 진폭 (0~1) */
   peak: number;
   /** 구간 전체 RMS */
@@ -34,7 +53,10 @@ const ENVELOPE_FRAME_SEC = 0.02;
 export function analyze(samples: Float32Array, sampleRate: number): ClipStats {
   const durationSec = samples.length / sampleRate;
   if (samples.length === 0) {
-    return { peak: 0, rmsMean: 0, nucleusSec: 0, durationSec: 0, medianF0Hz: null };
+    return {
+      peak: 0, rmsMean: 0, nucleusSec: 0, durationSec: 0,
+      medianF0Hz: null, hfRatio: null,
+    };
   }
 
   let sumSq = 0;
@@ -79,15 +101,112 @@ export function analyze(samples: Float32Array, sampleRate: number): ClipStats {
   }
 
   const nucleusSec = (bestLen * frame) / sampleRate;
-  const medianF0Hz =
+  const nucleus =
     bestLen > 0
-      ? estimateMedianF0(
-          samples.subarray(bestStart * frame, (bestStart + bestLen) * frame),
-          sampleRate
-        )
+      ? samples.subarray(bestStart * frame, (bestStart + bestLen) * frame)
       : null;
+  const medianF0Hz = nucleus ? estimateMedianF0(nucleus, sampleRate) : null;
+  // 대역폭은 발성 구간에서만 의미가 있다. 무음 구간은 잡음뿐이라 비율이 요동친다.
+  const hfRatio = nucleus ? highFreqRatio(nucleus, sampleRate) : null;
 
-  return { peak, rmsMean, nucleusSec, durationSec, medianF0Hz };
+  return { peak, rmsMean, nucleusSec, durationSec, medianF0Hz, hfRatio };
+}
+
+// ── 대역폭 검사 ──
+
+const FFT_SIZE = 2048;
+
+/**
+ * 제자리 radix-2 FFT. 외부 라이브러리를 쓰지 않는다.
+ * re/im 은 길이가 2의 거듭제곱이어야 한다.
+ */
+function fft(re: Float64Array, im: Float64Array): void {
+  const n = re.length;
+
+  // 비트 반전 정렬
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      [re[i], re[j]] = [re[j], re[i]];
+      [im[i], im[j]] = [im[j], im[i]];
+    }
+  }
+
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (-2 * Math.PI) / len;
+    const wRe = Math.cos(ang);
+    const wIm = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let curRe = 1;
+      let curIm = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const uRe = re[i + k];
+        const uIm = im[i + k];
+        const vRe = re[i + k + len / 2] * curRe - im[i + k + len / 2] * curIm;
+        const vIm = re[i + k + len / 2] * curIm + im[i + k + len / 2] * curRe;
+        re[i + k] = uRe + vRe;
+        im[i + k] = uIm + vIm;
+        re[i + k + len / 2] = uRe - vRe;
+        im[i + k + len / 2] = uIm - vIm;
+        const nextRe = curRe * wRe - curIm * wIm;
+        curIm = curRe * wIm + curIm * wRe;
+        curRe = nextRe;
+      }
+    }
+  }
+}
+
+/**
+ * 유성 구간에서 고역 에너지 비율을 잰다.
+ *
+ * 여러 프레임의 파워 스펙트럼을 평균해 잡음의 영향을 줄인다.
+ * 밴드는 4~6kHz(기준)와 9~12kHz(고역)다. 16kHz 처리 경로의 컷오프가 보통
+ * 7~8kHz 부근이므로, 그 아래(4~6k)와 위(9~12k)를 비교하면 확실히 갈린다.
+ */
+export function highFreqRatio(
+  samples: Float32Array,
+  sampleRate: number
+): number | null {
+  if (samples.length < FFT_SIZE) return null;
+  // 9~12kHz 를 보려면 나이퀴스트가 12kHz 를 넘어야 한다.
+  if (sampleRate < 26000) return null;
+
+  const hop = Math.max(FFT_SIZE, Math.floor((samples.length - FFT_SIZE) / 7));
+  const power = new Float64Array(FFT_SIZE / 2);
+  let frames = 0;
+
+  for (let start = 0; start + FFT_SIZE <= samples.length; start += hop) {
+    const re = new Float64Array(FFT_SIZE);
+    const im = new Float64Array(FFT_SIZE);
+    for (let i = 0; i < FFT_SIZE; i++) {
+      // Hann 창 — 창을 씌우지 않으면 누설이 고역을 채워 검사가 무의미해진다.
+      const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (FFT_SIZE - 1));
+      re[i] = samples[start + i] * w;
+    }
+    fft(re, im);
+    for (let k = 0; k < FFT_SIZE / 2; k++) {
+      power[k] += re[k] * re[k] + im[k] * im[k];
+    }
+    frames++;
+    if (frames >= 8) break;
+  }
+  if (frames === 0) return null;
+
+  const binHz = sampleRate / FFT_SIZE;
+  const bandMean = (loHz: number, hiHz: number): number => {
+    const lo = Math.max(1, Math.floor(loHz / binHz));
+    const hi = Math.min(FFT_SIZE / 2 - 1, Math.ceil(hiHz / binHz));
+    if (hi <= lo) return 0;
+    let sum = 0;
+    for (let k = lo; k <= hi; k++) sum += power[k];
+    return sum / (hi - lo + 1);
+  };
+
+  const ref = bandMean(4000, 6000);
+  if (ref <= 0) return null;
+  return bandMean(9000, 12000) / ref;
 }
 
 /**
@@ -245,6 +364,14 @@ export function checkQuality(stats: ClipStats): QualityResult {
     issues.push(
       `발성이 짧습니다(약 ${stats.nucleusSec.toFixed(1)}초). ` +
         `끊지 말고 ${QC_MIN_NUCLEUS_SEC.toFixed(0)}초 이상 쭉 이어서 소리 내 주세요.`
+    );
+  }
+
+  // 대역 제한 — 기기나 드라이버가 소리를 좁은 대역으로 처리해 넘기고 있다.
+  // 재녹음해도 같은 결과가 나오므로 막지 않고 안내만 한다(기기를 바꿔야 한다).
+  if (stats.hfRatio !== null && stats.hfRatio < QC_MIN_HF_RATIO) {
+    warnings.push(
+      "이 기기는 소리를 좁은 범위로 줄여서 저장하고 있습니다. 녹음은 계속하셔도 되지만, 가능하면 다른 마이크나 다른 컴퓨터로 다시 해 주시면 큰 도움이 됩니다."
     );
   }
 

@@ -23,3 +23,6 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
+
+# 실행 로그·링크 (서버 토큰이 들어 있다)
+logs/

@@ -43,6 +43,8 @@ MIN_NUCLEUS_SEC = 3.0
 #: 학습 파이프라인(feature_utils.py)이 전제하는 샘플레이트. 절대 기준이다.
 #: "화자 안에서 일관됨"만으로는 부족하다 — 전원이 44.1kHz 면 일관되지만 못 쓴다.
 REQUIRED_SAMPLE_RATE = 48000
+#: 고역 에너지 비율 하한. 프론트 QC_MIN_HF_RATIO 와 같은 값이어야 한다.
+MIN_HF_RATIO = 1e-3
 #: H/L 이 N 중앙 F0 대비 이 비율 안에 들면 피치가 분리되지 않은 것으로 본다.
 F0_SEPARATION_RATIO = 0.1
 
@@ -341,6 +343,24 @@ def main() -> int:
                 warnings.append(
                     f"[{speaker_id}] 유효 발성 {MIN_NUCLEUS_SEC:.0f}초 미만 {len(short)}건: "
                     + ", ".join(str(f) for f in short[:5])
+                )
+
+            hf = [
+                r["hfRatio"]
+                for r in recordings
+                if r.get("vowel") != SILENCE_TOKEN
+                and isinstance(r.get("hfRatio"), (int, float))
+            ]
+            if hf:
+                median_hf = statistics.median(hf)
+                if median_hf < MIN_HF_RATIO:
+                    problems.append(
+                        f"[{speaker_id}] 대역 제한 의심 (고역비 {median_hf:.1e}) — "
+                        "헤더는 48kHz 지만 8kHz 위가 비어 있습니다. 학습셋에서 제외하십시오."
+                    )
+            elif recordings:
+                warnings.append(
+                    f"[{speaker_id}] hfRatio 가 없습니다 — 구버전 사이트 수집분"
                 )
 
             no_f0 = [

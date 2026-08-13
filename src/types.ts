@@ -90,6 +90,11 @@ export interface RecordingMeta {
   medianF0Hz: number | null;
   peakAmplitude: number;
   rmsMean: number;
+  /**
+   * 고역 에너지 비율(9~12kHz / 1~4kHz). 대역 제한 탐지용.
+   * 헤더가 48kHz 여도 내용이 8kHz 에서 잘려 있으면 1e-6 이하로 떨어진다.
+   */
+  hfRatio: number | null;
   recordedAt: string;
   /**
    * 자동 품질 검사 통과 여부.

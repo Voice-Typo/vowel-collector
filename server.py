@@ -67,6 +67,10 @@ MIN_SPEAKERS = 15
 #: 남성 화자 목표. 오/우 판별의 병목이라 수집 중 실시간으로 확인해야 한다.
 TARGET_MALE = 13
 
+#: 고역 에너지 비율이 이보다 낮으면 대역 제한(내부 16kHz 처리 등)을 의심한다.
+#: 프론트 QC_MIN_HF_RATIO 와 같은 값이어야 한다.
+MIN_HF_RATIO = 1e-3
+
 #: H/L 이 N 중앙 F0 대비 이 비율 안에 들면 피치가 분리되지 않은 것으로 본다.
 #: verify_dataset.py 의 같은 이름 상수와 값을 맞춰야 한다.
 F0_SEPARATION_RATIO = 0.1
@@ -543,6 +547,14 @@ def _collect() -> dict[str, Any]:
                 ),
                 None,
             )
+            hfs = [
+                r["hfRatio"]
+                for r in recordings
+                if r.get("vowel") != SILENCE_TOKEN
+                and isinstance(r.get("hfRatio"), (int, float))
+            ]
+            median_hf = statistics.median(hfs) if hfs else None
+
             peaks = [
                 r["peakAmplitude"]
                 for r in recordings
@@ -579,6 +591,7 @@ def _collect() -> dict[str, Any]:
                     "pitchIssue": pitch_issue,
                     "noiseRms": noise_rms,
                     "meanPeak": mean_peak,
+                    "hfRatio": median_hf,
                     "files_list": [w.name for w in wavs],
                 }
             )
@@ -730,6 +743,11 @@ def _render_admin(d: dict[str, Any]) -> str:
     rate_bad = [s["id"] for s in speakers if s["hasSession"] and not s["rateOk"]]
     no_device_type = [s["id"] for s in speakers if s["deviceType"] == "?"]
     no_silence = [s["id"] for s in speakers if not s["hasSilence"]]
+    band_limited = [
+        s["id"]
+        for s in speakers
+        if isinstance(s["hfRatio"], (int, float)) and s["hfRatio"] < MIN_HF_RATIO
+    ]
     pitch_bad = [f"{s['id']}({s['pitchIssue']})" for s in speakers if s["pitchIssue"]]
 
     # ── 목표 진행률 ──
@@ -780,6 +798,13 @@ def _render_admin(d: dict[str, Any]) -> str:
             f"파일이 {d['expected_per_speaker']}개(무음 1 + 모음 21) 미만입니다.",
         )
         + alert("무음 토큰 없음", no_silence, "배경 소음 기준이 없어 SNR 을 계산할 수 없습니다.")
+        + alert(
+            "대역 제한 의심",
+            band_limited,
+            "헤더는 48kHz 지만 8kHz 위쪽이 비어 있습니다. 휴대폰이나 통화용 오디오 "
+            "경로로 녹음된 것으로 보이며, MFCC 상위 필터뱅크가 0 이 되어 정상 녹음과 "
+            "체계적으로 달라집니다. 학습셋에서 제외하십시오.",
+        )
         + alert("장치 유형 미기록", no_device_type, "구버전 사이트로 수집된 화자입니다.")
         + alert(
             "품질검사 미통과 녹음",
@@ -851,6 +876,11 @@ def _render_admin(d: dict[str, Any]) -> str:
             else ""
         )
         peak = f"{s['meanPeak']:.3f}" if isinstance(s["meanPeak"], (int, float)) else "—"
+        if isinstance(s["hfRatio"], (int, float)):
+            hf = f"{s['hfRatio']:.3f}" if s["hfRatio"] >= 0.001 else f"{s['hfRatio']:.1e}"
+            hf_cls = "bad" if s["hfRatio"] < MIN_HF_RATIO else ""
+        else:
+            hf, hf_cls = "—", ""
         peak_cls = (
             "warn"
             if isinstance(s["meanPeak"], (int, float)) and s["meanPeak"] < 0.15
@@ -867,12 +897,13 @@ def _render_admin(d: dict[str, Any]) -> str:
             f"{e(s['pitchIssue']) if s['pitchIssue'] else '분리됨'}</td>"
             f"<td class='{noise_cls}'>{noise}</td>"
             f"<td class='{peak_cls}'>{peak}</td>"
+            f"<td class='{hf_cls}'>{hf}</td>"
             f"</tr>"
-            f"<tr class=cliprow><td colspan=8>"
+            f"<tr class=cliprow><td colspan=9>"
             f"<details><summary>녹음 {len(s['files_list'])}개 들어보기</summary>"
             f"<div class=clips>{players}</div></details></td></tr>"
         )
-    detail_table = "".join(detail_rows) or "<tr><td colspan=8>데이터 없음</td></tr>"
+    detail_table = "".join(detail_rows) or "<tr><td colspan=9>데이터 없음</td></tr>"
 
     speaker_rows = "".join(
         f"<tr>"
@@ -994,10 +1025,12 @@ def _render_admin(d: dict[str, Any]) -> str:
 <h2>화자별 F0 · 소음 · 입력 레벨</h2>
 <div class=sub>N/H/L 중앙 F0(Hz)가 실제로 벌어졌는지 봅니다.
   참가자가 아직 앞에 있을 때 다시 받는 것이 사후 배제보다 훨씬 쌉니다.
-  배경 소음 RMS가 0.01을 넘거나 평균 피크가 0.15 미만이면 색으로 표시됩니다.</div>
+  배경 소음 RMS가 0.01을 넘거나 평균 피크가 0.15 미만이면 색으로 표시됩니다.
+  <strong>고역비</strong>는 9~12kHz 대비 4~6kHz 에너지로, 0.001 미만이면 헤더만
+  48kHz 이고 실제로는 8kHz 에서 잘린 녹음입니다(휴대폰·통화용 경로).</div>
 <table><thead><tr>
 <th>화자 ID</th><th>표시</th><th>N</th><th>H</th><th>L</th><th>피치 분리</th>
-<th>배경 소음</th><th>평균 피크</th>
+<th>배경 소음</th><th>평균 피크</th><th>고역비</th>
 </tr></thead><tbody>{detail_table}</tbody></table>
 
 <div class=cols>

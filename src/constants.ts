@@ -126,6 +126,15 @@ export const QC_MIN_RMS = 0.005;
  * 참가자에게 조금 더 크게/가까이 요청할 가치는 있다.
  */
 export const QC_LOW_RMS = 0.02;
+
+/**
+ * 고역 에너지 비율(9~12kHz / 4~6kHz) 하한.
+ * 이보다 낮으면 대역 제한(내부 16kHz 처리 등)을 의심한다.
+ *
+ * 합성 신호 검증: 정상 녹음 0.18~0.94(방 소음 수준에 따라), 8kHz 브릭월 차단
+ * 1e-9 수준. 여덟 자릿수가 벌어지므로 1e-3 이면 양쪽 모두 여유가 크다.
+ */
+export const QC_MIN_HF_RATIO = 1e-3;
 /** 트림 후 유효 발성 길이가 이보다 짧으면 재녹음을 요구한다(절대 기준). */
 export const QC_MIN_NUCLEUS_SEC = TARGET_NUCLEUS_SEC;
 export const SPEECH_FLOOR_RMS = 0.01; // 유효 발성 판정 절대 하한

@@ -43,6 +43,24 @@ function freshState(): SessionState {
   };
 }
 
+/**
+ * 모바일 브라우저인가.
+ *
+ * 모바일은 `echoCancellation`·`noiseSuppression`·`autoGainControl` 을 끄라는
+ * 요청을 대부분 무시한다. 노이즈 억제는 비선형 처리라 **포먼트 구조 자체를
+ * 훼손**하며, 이건 채널 오프셋과 달리 사후 정규화로 복구할 수 없다.
+ * 전시 장비(고정 USB 마이크)와 조건이 어긋나므로 아예 받지 않는다.
+ *
+ * iPadOS 13+ 는 UA 를 Macintosh 로 보고하므로 터치 포인트로 한 번 더 거른다.
+ */
+function isMobileBrowser(): boolean {
+  const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean } };
+  if (typeof nav.userAgentData?.mobile === "boolean") return nav.userAgentData.mobile;
+  const ua = navigator.userAgent;
+  if (/Android|iPhone|iPod|iPad|Mobile|Silk|Opera Mini/i.test(ua)) return true;
+  return /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+}
+
 /** 새로고침 직후에는 AudioContext 가 사라졌으므로 마이크 단계부터 다시 잡는다. */
 function rehydrate(stored: SessionState): SessionState {
   if (stored.step === "record") return { ...stored, step: "mic" };
@@ -184,6 +202,35 @@ export default function App() {
     setState(freshState());
     setServerUp(null);
   }, [recorder]);
+
+  // ── 모바일 차단 ──
+  // 녹음을 시작하기 전에 막는다. 22토큰을 다 하고 나서 못 쓴다고 하면
+  // 참가자에게도 실례고, 데이터도 버려진다.
+  if (isMobileBrowser() && !admin) {
+    return (
+      <div className="screen screen-narrow">
+        <h1>데스크톱·노트북에서 참여해 주세요</h1>
+        <Banner tone="warn">
+          <strong>휴대폰·태블릿에서는 참여하실 수 없습니다.</strong>
+        </Banner>
+        <section className="card">
+          <p className="lead">
+            휴대폰은 소리를 자동으로 다듬어 저장합니다. 잡음을 줄여 주는 기능인데,
+            이 연구에서는 그 처리가 모음의 특성까지 바꿔 버려서 수집한 녹음을 쓸 수
+            없게 됩니다. 끄는 방법도 없습니다.
+          </p>
+          <p>
+            번거로우시겠지만 <strong>노트북이나 데스크톱의 Chrome</strong> 으로 이
+            링크를 다시 열어 주세요. 조용한 방에서 약 5분 걸립니다.
+          </p>
+          <ul className="footnote">
+            <li>링크를 그대로 복사해 컴퓨터에서 열면 됩니다</li>
+            <li>마이크는 노트북 내장 마이크로도 괜찮습니다</li>
+          </ul>
+        </section>
+      </div>
+    );
+  }
 
   // ── 설정이 없으면 수동 입력 화면 ──
   if (!config || editingConfig) {
