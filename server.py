@@ -238,6 +238,21 @@ def _is_localhost(request: Request) -> bool:
     return host_header in {"127.0.0.1", "::1", "localhost", ""}
 
 
+def _token_matches(supplied: str | None) -> bool:
+    """토큰 비교. 상수 시간 비교를 쓰되 반드시 바이트로 넘긴다.
+
+    `secrets.compare_digest` 는 str 을 받으면 ASCII 가 아닌 글자가 하나라도
+    섞였을 때 TypeError 를 던진다. 토큰은 사람이 주소창에 붙여 넣는 값이라
+    한글이나 공백이 딸려 들어올 수 있으므로, 인코딩해서 넘겨 예외 대신
+    '불일치' 로 처리한다.
+    """
+    if not supplied or not settings.admin_token:
+        return False
+    return secrets.compare_digest(
+        supplied.strip().encode("utf-8"), settings.admin_token.encode("utf-8")
+    )
+
+
 def _admin_authorized(request: Request) -> bool:
     """대시보드·다운로드·청취 접근 권한.
 
@@ -250,8 +265,7 @@ def _admin_authorized(request: Request) -> bool:
     if not settings.admin_token:
         return False
     supplied = request.query_params.get("token") or request.cookies.get(ADMIN_COOKIE)
-    # 타이밍 공격 방지를 위해 상수 시간 비교를 쓴다.
-    return bool(supplied) and secrets.compare_digest(supplied, settings.admin_token)
+    return _token_matches(supplied)
 
 
 def _require_admin(request: Request) -> None:
@@ -417,7 +431,7 @@ def admin(request: Request) -> HTMLResponse:
     # ?token=... 으로 들어왔으면 쿠키로 옮긴다. 그래야 페이지 안의 <audio> 와
     # ZIP 링크에 매번 토큰을 붙이지 않아도 되고, 주소창에서도 사라진다.
     token = request.query_params.get("token")
-    if token and settings.admin_token and secrets.compare_digest(token, settings.admin_token):
+    if _token_matches(token):
         response.set_cookie(
             ADMIN_COOKIE, token, httponly=True, samesite="lax", max_age=12 * 3600
         )
