@@ -939,7 +939,6 @@ def _render_admin(d: dict[str, Any]) -> str:
 
     return f"""<!doctype html>
 <html lang=ko><head><meta charset=utf-8>
-<meta http-equiv=refresh content=30>
 <title>수집 현황</title>
 <style>
  body {{ font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
@@ -1001,7 +1000,7 @@ def _render_admin(d: dict[str, Any]) -> str:
  summary {{ cursor:pointer; color:#6fb6f0; font-size:13px; }}
 </style></head><body>
 <h1>모음 데이터 수집 현황</h1>
-<div class=sub>갱신 {_now_iso()} · 30초마다 자동 새로고침 ·
+<div class=sub>갱신 {_now_iso()} · 화면에 보일 때만 60초마다 갱신 ·
   <span class=mono>{e(str(settings.data_dir.resolve()))}</span></div>
 
 <h2>목표 대비 진행률</h2>
@@ -1071,6 +1070,26 @@ def _render_admin(d: dict[str, Any]) -> str:
 <h2>최근 업로드</h2>
 <table style="max-width:520px"><thead><tr><th>시각</th><th>파일</th></tr></thead>
 <tbody>{recent_rows}</tbody></table>
+
+<script>
+// 화면에 보일 때만 새로고침한다.
+//
+// meta refresh 로 무조건 30초마다 다시 불러오면, 팀원이 이 페이지를 배경 탭에
+// 열어둔 채 잊어버렸을 때 터널로 하루 수천 건이 나간다(무료 플랜 한도를 갉아먹음).
+// 탭을 실제로 보고 있을 때만 갱신하고, 다시 돌아왔을 때 오래됐으면 즉시 불러온다.
+(function () {{
+  var PERIOD = 60000;
+  var loadedAt = Date.now();
+  setInterval(function () {{
+    if (document.visibilityState === "visible") location.reload();
+  }}, PERIOD);
+  document.addEventListener("visibilitychange", function () {{
+    if (document.visibilityState === "visible" && Date.now() - loadedAt > PERIOD) {{
+      location.reload();
+    }}
+  }});
+}})();
+</script>
 </body></html>"""
 
 
