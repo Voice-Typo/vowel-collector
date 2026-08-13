@@ -414,8 +414,10 @@ export function referenceF0(values: (number | null)[]): number | null {
 
 /**
  * H/L 토큰이 기준(N) 피치와 충분히 벌어졌는지 본다.
- * 재녹음을 강제하지는 않는다 — 참가자가 낼 수 있는 음역이 좁을 수 있고,
- * 여기서 막으면 세션이 끝나지 않기 때문이다. 경고만 띄우고 기록에 남긴다.
+ *
+ * 진단 문구만 돌려주고, 재녹음을 요구할지는 호출한 쪽(RecordScreen)이 정한다.
+ * 처음 몇 번은 다시 받되 계속 실패하면 통과시켜야 하기 때문이다 — 참가자가
+ * 낼 수 있는 음역이 좁을 수 있고, 여기서 영영 막으면 세션이 끝나지 않는다.
  */
 export function checkPitchSeparation(
   pitch: PitchId,
@@ -428,18 +430,18 @@ export function checkPitchSeparation(
   const diff = (medianF0Hz - refF0Hz) / refF0Hz;
   if (Math.abs(diff) <= F0_SEPARATION_RATIO) {
     return (
-      `평소 높이(약 ${Math.round(refF0Hz)}Hz)와 차이가 거의 없습니다` +
-      `(약 ${Math.round(medianF0Hz)}Hz). ` +
-      (pitch === "H" ? "조금 더 높게" : "조금 더 낮게") +
-      " 내 보시면 좋습니다. 이대로 진행해도 됩니다."
+      `평소 높이와 거의 같습니다. ` +
+      (pitch === "H"
+        ? "이번에는 확실히 더 높은 음으로 내 주세요."
+        : "이번에는 확실히 더 낮은 음으로 내 주세요.")
     );
   }
   if ((pitch === "H" && diff < 0) || (pitch === "L" && diff > 0)) {
     return (
-      `요청한 방향과 반대로 나왔습니다(평소 약 ${Math.round(refF0Hz)}Hz → ` +
-      `이번 약 ${Math.round(medianF0Hz)}Hz). ` +
-      (pitch === "H" ? "평소보다 높은" : "평소보다 낮은") +
-      " 음으로 다시 해 보시겠어요?"
+      `요청과 반대 방향으로 나왔습니다. ` +
+      (pitch === "H"
+        ? "평소보다 더 높은 음으로 내 주세요."
+        : "평소보다 더 낮은 음으로 내 주세요.")
     );
   }
   return null;

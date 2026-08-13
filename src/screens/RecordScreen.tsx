@@ -27,6 +27,16 @@ import type { RecordingMeta, SessionState, TriggerMode } from "../types";
 /** 품질 검사를 이만큼 연속으로 실패하면 참가자가 갇히지 않도록 진행을 허용한다. */
 const FORCE_ACCEPT_AFTER = 3;
 
+/**
+ * 피치가 분리되지 않았을 때 다시 받는 횟수.
+ *
+ * 품질 검사(3회)보다 짧게 잡았다. 낼 수 있는 음역이 좁은 사람은 두 번 해도
+ * 안 되는 경우가 많고, 그런 사람을 계속 붙잡아 두면 세션이 끝나지 않는다.
+ * 통과시키더라도 대시보드와 verify_dataset 이 그 화자를 표시하므로
+ * 학습셋 포함 여부는 사후에 판단할 수 있다.
+ */
+const PITCH_RETRY_LIMIT = 2;
+
 type Phase = "intro" | "ready" | "preroll" | "recording" | "checking" | "review";
 
 interface Take {
@@ -34,7 +44,7 @@ interface Take {
   blob: Blob;
   stats: ClipStats;
   quality: QualityResult;
-  /** 피치 분리 경고 — 재녹음을 강제하지 않는 참고 메시지 */
+  /** 피치 분리 진단. PITCH_RETRY_LIMIT 회까지는 이것만으로도 재녹음을 요구한다. */
   pitchNote: string | null;
   url: string;
 }
@@ -285,7 +295,11 @@ export function RecordScreen({
       const p = phaseRef.current;
       if (p === "ready") startTrial();
       else if (p === "review") {
-        if (take && (take.quality.ok || attempts >= FORCE_ACCEPT_AFTER)) accept();
+        // 피치 미분리로 막힌 상태에서 스페이스바로 넘어가지 못하게 한다.
+        const blocked =
+          take !== null && take.pitchNote !== null && attempts < PITCH_RETRY_LIMIT;
+        if (take && !blocked && (take.quality.ok || attempts >= FORCE_ACCEPT_AFTER))
+          accept();
         else retry();
       }
     }
@@ -405,8 +419,13 @@ export function RecordScreen({
   const windowMs = windowSec * 1000;
   const progress = phase === "recording" ? elapsed / windowMs : 0;
   const elapsedSec = elapsed / 1000;
+  // 피치가 안 벌어졌으면 처음 몇 번은 다시 받는다.
+  // 22개를 다 부르고 나서 "낮은 음이 구분 안 됐습니다" 라고 하면 되돌릴 방법이 없다.
+  const pitchBlocking =
+    take !== null && take.pitchNote !== null && attempts < PITCH_RETRY_LIMIT;
   const canProceed =
-    take !== null && (take.quality.ok || attempts >= FORCE_ACCEPT_AFTER);
+    take !== null &&
+    ((take.quality.ok && !pitchBlocking) || attempts >= FORCE_ACCEPT_AFTER);
 
   return (
     <div className={`screen record-screen phase-${phase}`}>
@@ -478,14 +497,14 @@ export function RecordScreen({
         {phase === "review" && (
           <span
             className={`status ${
-              take?.quality.ok ? "status-ok" : "status-fail"
+              take?.quality.ok && !pitchBlocking ? "status-ok" : "status-fail"
             }`}
           >
-            {take?.quality.ok
-              ? silence
+            {!take?.quality.ok || pitchBlocking
+              ? "다시 녹음이 필요합니다"
+              : silence
                 ? "조용합니다"
-                : "품질 검사 통과"
-              : "다시 녹음이 필요합니다"}
+                : "품질 검사 통과"}
           </span>
         )}
       </div>
@@ -590,7 +609,14 @@ export function RecordScreen({
           )}
 
           {take.quality.ok && take.pitchNote && (
-            <Banner tone="info">{take.pitchNote}</Banner>
+            <Banner tone={pitchBlocking ? "warn" : "info"}>
+              <strong>{take.pitchNote}</strong>
+              {!pitchBlocking && (
+                <p className="footnote">
+                  두 번 시도하셨으니 이대로 진행하셔도 됩니다.
+                </p>
+              )}
+            </Banner>
           )}
 
           <div className="row">
