@@ -5,6 +5,16 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+/**
+ * 터널 서비스가 끼워 넣는 경고 페이지를 우회한다.
+ *
+ * ngrok 무료 플랜은 브라우저로 보이는 요청에 "이 사이트를 방문하시겠습니까"
+ * 안내 페이지를 먼저 돌려줄 수 있다. 그러면 API 응답 대신 HTML 이 와서
+ * 업로드가 조용히 실패한다. 이 헤더가 있으면 건너뛴다.
+ * Cloudflare 터널에서는 그냥 무시되는 값이라 붙여 두어도 해가 없다.
+ */
+const TUNNEL_HEADERS = { "ngrok-skip-browser-warning": "true" };
+
 export class UploadError extends Error {
   constructor(message: string, readonly status?: number) {
     super(message);
@@ -38,6 +48,7 @@ export async function checkStatus(cfg: AppConfig): Promise<boolean> {
   try {
     const res = await fetch(`${cfg.apiBase}/api/status`, {
       method: "GET",
+      headers: TUNNEL_HEADERS,
       // 터널이 죽어 있으면 fetch 가 오래 걸릴 수 있으므로 8초에 끊는다.
       signal: AbortSignal.timeout(8000),
     });
@@ -59,7 +70,10 @@ export async function reserveSpeakerId(cfg: AppConfig): Promise<string | null> {
     const url = `${cfg.apiBase}/api/next-id?accessCode=${encodeURIComponent(
       cfg.accessCode
     )}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    const res = await fetch(url, {
+      headers: TUNNEL_HEADERS,
+      signal: AbortSignal.timeout(8000),
+    });
     if (!res.ok) return null;
     const body = (await res.json()) as { speakerId?: string };
     return typeof body.speakerId === "string" ? body.speakerId : null;
@@ -87,6 +101,7 @@ export async function uploadFile(
 
     const res = await fetch(`${cfg.apiBase}/api/upload`, {
       method: "POST",
+      headers: TUNNEL_HEADERS,
       body: form,
       signal: AbortSignal.timeout(60000),
     });
@@ -104,7 +119,7 @@ export async function uploadSession(
   await withRetry(async () => {
     const res = await fetch(`${cfg.apiBase}/api/session`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...TUNNEL_HEADERS },
       body: JSON.stringify({ accessCode: cfg.accessCode, session }),
       signal: AbortSignal.timeout(30000),
     });
