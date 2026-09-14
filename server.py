@@ -189,6 +189,19 @@ def _validate_wav(data: bytes) -> dict[str, int]:
     raise HTTPException(status_code=400, detail="fmt 청크를 찾을 수 없습니다.")
 
 
+def speaker_sort_key(directory: Path) -> tuple[int, int, str]:
+    """화자 폴더를 번호순으로 정렬한다.
+
+    문자열 정렬이면 spk_1, spk_11, spk_2 순으로 나와 대시보드와 ZIP 순서가
+    뒤섞인다. 서버에서 발급한 순번(spk_1 …)은 숫자로, 브라우저가 임시로 붙인
+    ID(spk_ab12)는 그 뒤에 이름순으로 둔다.
+    """
+    m = SPEAKER_SEQ_RE.match(directory.name)
+    if m:
+        return (0, int(m.group(1)), "")
+    return (1, 0, directory.name)
+
+
 def _speaker_dir(speaker_id: str) -> Path:
     d = settings.data_dir / speaker_id
     d.mkdir(parents=True, exist_ok=True)
@@ -463,7 +476,7 @@ def _collect() -> dict[str, Any]:
     expected_per_speaker = len(VOWEL_ORDER) * len(PITCH_ORDER) + 1
 
     if settings.data_dir.exists():
-        for directory in sorted(settings.data_dir.iterdir()):
+        for directory in sorted(settings.data_dir.iterdir(), key=speaker_sort_key):
             if not directory.is_dir() or not SPEAKER_ID_RE.match(directory.name):
                 continue
             wavs = sorted(directory.glob("*.wav"))
@@ -652,7 +665,7 @@ def admin_download_all(request: Request) -> Response:
     _require_admin(request)
 
     files: list[tuple[Path, str]] = []
-    for directory in sorted(settings.data_dir.iterdir()):
+    for directory in sorted(settings.data_dir.iterdir(), key=speaker_sort_key):
         if directory.is_dir() and SPEAKER_ID_RE.match(directory.name):
             for f in sorted(directory.iterdir()):
                 if f.is_file():

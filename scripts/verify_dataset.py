@@ -27,6 +27,15 @@ from pathlib import Path
 from typing import Any
 
 SPEAKER_ID_RE = re.compile(r"^spk_[a-z0-9]{1,8}$")
+SPEAKER_SEQ_RE = re.compile(r"^spk_(\d+)$")
+
+
+def speaker_sort_key(directory) -> tuple:
+    """spk_1, spk_11, spk_2 문자열 정렬을 막고 번호순으로 정렬한다."""
+    m = SPEAKER_SEQ_RE.match(directory.name)
+    if m:
+        return (0, int(m.group(1)), "")
+    return (1, 0, directory.name)
 FILENAME_RE = re.compile(
     r"^(?P<spk>spk_[a-z0-9]{1,8})_(?P<gender>[MFX])_(?P<pitch>[NHL])_"
     r"(?P<vowel>[a-z]{1,3})_(?P<take>\d{2})(?P<dup>_dup\d+)?\.wav$"
@@ -157,11 +166,14 @@ def main() -> int:
 
     # 번호만 발급받고 그만둔 빈 폴더는 검증 대상이 아니다.
     speaker_dirs = sorted(
-        d
-        for d in root.iterdir()
-        if d.is_dir()
-        and SPEAKER_ID_RE.match(d.name)
-        and (any(d.glob("*.wav")) or (d / "session.json").exists())
+        (
+            d
+            for d in root.iterdir()
+            if d.is_dir()
+            and SPEAKER_ID_RE.match(d.name)
+            and (any(d.glob("*.wav")) or (d / "session.json").exists())
+        ),
+        key=speaker_sort_key,
     )
     if not speaker_dirs:
         print(f"오류: {root} 안에 화자 폴더가 없습니다.", file=sys.stderr)

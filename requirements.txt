@@ -1,3 +1,5 @@
 fastapi>=0.115
 uvicorn>=0.32
 python-multipart>=0.0.20
+# 터널: ngrok.exe 대신 파이썬 패키지를 쓴다 (scripts/tunnel.py).
+ngrok>=1.4

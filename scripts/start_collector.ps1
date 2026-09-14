@@ -1,9 +1,12 @@
-# 수집 서버 + ngrok 터널을 백그라운드로 띄운다.
+﻿# 수집 서버 + ngrok 터널을 백그라운드로 띄운다.
 #
 #   .\scripts\start_collector.ps1
 #
 # 창을 만들지 않으므로 실수로 닫을 일이 없다. 로그는 logs\ 아래에 쌓인다.
 # 끄려면  .\scripts\stop_collector.ps1
+#
+# 이 파일은 반드시 "BOM 붙은 UTF-8"로 저장할 것. BOM 이 없으면 Windows
+# PowerShell 5.1 이 한글 주석과 출력 문자열을 깨뜨린다.
 
 param(
     [string]$AccessCode    = "soridt2026",
@@ -32,15 +35,16 @@ if (-not (Test-Path $python)) {
     exit 1
 }
 
-# ngrok 은 winget 설치 직후 PATH 에 안 잡히는 일이 잦다. 직접 찾아 둔다.
-$ngrok = (Get-Command ngrok -ErrorAction SilentlyContinue).Source
-if (-not $ngrok) {
-    $ngrok = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" `
-        -Filter ngrok.exe -Recurse -ErrorAction SilentlyContinue |
-        Select-Object -First 1 -ExpandProperty FullName
+# 터널은 ngrok.exe 가 아니라 파이썬 패키지(scripts\tunnel.py)로 연다.
+# ngrok.exe 는 Windows SAC 가 평판 불량으로 차단해서 설치를 포기했다.
+$tunnelScript = Join-Path $root "scripts\tunnel.py"
+if (-not (Test-Path $tunnelScript)) {
+    Write-Host "오류: scripts\tunnel.py 가 없습니다." -ForegroundColor Red
+    exit 1
 }
-if (-not $ngrok) {
-    Write-Host "오류: ngrok 을 찾을 수 없습니다. winget install --id Ngrok.Ngrok -e" -ForegroundColor Red
+if (-not $env:NGROK_AUTHTOKEN) {
+    Write-Host "오류: NGROK_AUTHTOKEN 환경변수가 없습니다 (ERR_NGROK_4018)." -ForegroundColor Red
+    Write-Host '  setx NGROK_AUTHTOKEN "<토큰>"  실행 후 터미널을 새로 여십시오.'
     exit 1
 }
 
@@ -51,9 +55,10 @@ if ($busy) {
     Get-Process -Id $busy.OwningProcess -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Seconds 1
 }
-Get-Process ngrok -ErrorAction SilentlyContinue | Stop-Process -Force
+& (Join-Path $PSScriptRoot "stop_collector.ps1") -Quiet -ErrorAction SilentlyContinue | Out-Null
 
 # ── 1. 업로드 서버 ──
+# 세 환경변수가 모두 필요하다. 빠뜨리면 각각 기동 실패 · 대시보드 차단 · 업로드 CORS 차단.
 $env:ACCESS_CODE    = $AccessCode
 $env:ADMIN_TOKEN    = $AdminToken
 $env:ALLOWED_ORIGIN = $AllowedOrigin
@@ -75,8 +80,11 @@ Write-Host "서버 시작 (PID $($server.Id))" -ForegroundColor Green
 
 # ── 2. 터널 ──
 # 도메인이 고정이라 주소를 로그에서 찾을 필요가 없다.
-$tunnel = Start-Process -FilePath $ngrok `
-    -ArgumentList "http", "8000", "--domain=$Domain", "--log", (Join-Path $logs "tunnel.log") `
+$tunnel = Start-Process -FilePath $python `
+    -ArgumentList $tunnelScript, "--port", "8000", "--domain", $Domain `
+    -WorkingDirectory $root `
+    -RedirectStandardOutput (Join-Path $logs "tunnel.log") `
+    -RedirectStandardError  (Join-Path $logs "tunnel.err") `
     -WindowStyle Hidden -PassThru
 
 # 실제로 연결됐는지 확인한다 — 도메인이 고정이어도 인증 실패·중복 실행으로 죽을 수 있다.
@@ -92,9 +100,10 @@ foreach ($i in 1..20) {
 }
 
 if (-not $ok) {
-    Write-Host "터널 연결을 확인하지 못했습니다. logs\tunnel.log 를 확인하십시오." -ForegroundColor Red
-    if (Test-Path (Join-Path $logs "tunnel.log")) {
-        Get-Content (Join-Path $logs "tunnel.log") -Tail 15
+    Write-Host "터널 연결을 확인하지 못했습니다. logs\tunnel.err 를 확인하십시오." -ForegroundColor Red
+    foreach ($f in @("tunnel.err", "tunnel.log")) {
+        $p = Join-Path $logs $f
+        if (Test-Path $p) { Write-Host "--- $f"; Get-Content $p -Tail 15 }
     }
     exit 1
 }
