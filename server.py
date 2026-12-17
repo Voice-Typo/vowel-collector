@@ -109,6 +109,14 @@ def _now_iso() -> str:
     )
 
 
+def _fmt_ts(ts: float | None, with_year: bool = True) -> str:
+    """업로드 시각(파일 mtime)을 로컬 시간 문자열로. 없으면 —."""
+    if not ts:
+        return "—"
+    fmt = "%Y-%m-%d %H:%M:%S" if with_year else "%m-%d %H:%M:%S"
+    return datetime.fromtimestamp(ts).strftime(fmt)
+
+
 def _check_access_code(code: str | None) -> None:
     if not settings.access_code:
         # 코드 없이 서버를 띄우는 것은 사고이므로 시작 단계에서 막는다(main 참조).
@@ -499,6 +507,7 @@ def _collect() -> dict[str, Any]:
             region = str(meta.get("region") or "?")
             has_silence = False
 
+            wav_mtimes: list[float] = []
             for wav in wavs:
                 parts = wav.stem.split("_")
                 if len(parts) >= 6:
@@ -512,9 +521,16 @@ def _collect() -> dict[str, Any]:
                         gender_counts[gender] += 1
                         vowel_by_gender[(vowel, gender)] += 1
                         vowel_by_pitch[(vowel, pitch)] += 1
+                mtime = wav.stat().st_mtime
+                wav_mtimes.append(mtime)
                 recent.append(
-                    (wav.stat().st_mtime, str(wav.relative_to(settings.data_dir)))
+                    (mtime, str(wav.relative_to(settings.data_dir)))
                 )
+
+            # 파일 mtime = 서버 디스크에 저장된 시각(≈업로드 시각). zip 병합으로
+            # 들어온 데이터는 병합 시점으로 찍히므로 정확도는 그쪽이 떨어진다.
+            first_upload = min(wav_mtimes) if wav_mtimes else None
+            last_upload = max(wav_mtimes) if wav_mtimes else None
 
             audio = meta.get("audio") or {}
             device_type = str(audio.get("deviceType") or "?")
@@ -605,6 +621,8 @@ def _collect() -> dict[str, Any]:
                     "noiseRms": noise_rms,
                     "meanPeak": mean_peak,
                     "hfRatio": median_hf,
+                    "firstUpload": first_upload,
+                    "lastUpload": last_upload,
                     "files_list": [w.name for w in wavs],
                 }
             )
@@ -934,12 +952,13 @@ def _render_admin(d: dict[str, Any]) -> str:
         f"<td>{e(str(s['device']))}</td>"
         f"<td class='{'' if s['hasSilence'] else 'warn'}'>{'있음' if s['hasSilence'] else '없음'}</td>"
         f"<td>{s['bytes'] / 1_048_576:.1f} MB</td>"
+        f"<td class=mono>{_fmt_ts(s['lastUpload'])}</td>"
         f"</tr>"
         for s in speakers
-    ) or "<tr><td colspan=12>아직 수집된 화자가 없습니다.</td></tr>"
+    ) or "<tr><td colspan=13>아직 수집된 화자가 없습니다.</td></tr>"
 
     recent_rows = "".join(
-        f"<tr><td>{datetime.fromtimestamp(ts).strftime('%m-%d %H:%M:%S')}</td>"
+        f"<tr><td class=mono>{_fmt_ts(ts)}</td>"
         f"<td class=mono>{e(name)}</td></tr>"
         for ts, name in d["recent"]
     ) or "<tr><td colspan=2>없음</td></tr>"
@@ -1076,7 +1095,7 @@ def _render_admin(d: dict[str, Any]) -> str:
 <h2>화자 목록 <span class=sub>(화자 ID를 누르면 그 폴더를 ZIP으로 내려받습니다)</span></h2>
 <table><thead><tr>
 <th>화자 ID</th><th>표시</th><th>파일</th><th>성별</th><th>연령</th><th>지역</th>
-<th>SR</th><th>전처리</th><th>유형</th><th>장치</th><th>무음</th><th>용량</th>
+<th>SR</th><th>전처리</th><th>유형</th><th>장치</th><th>무음</th><th>용량</th><th>마지막 업로드</th>
 </tr></thead><tbody>{speaker_rows}</tbody></table>
 <a class=dl href="/admin/download-all.zip">전체 데이터셋 ZIP 내려받기</a>
 

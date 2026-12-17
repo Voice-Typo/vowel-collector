@@ -11,7 +11,7 @@
 param(
     [string]$AccessCode    = "soridt2026",
     [string]$AdminToken    = "m83nzxkayfqesopdwci752tu",
-    [string]$AllowedOrigin = "https://eunyyda.github.io",
+    [string]$AllowedOrigin = "https://voice-typo.github.io",
     [string]$Domain        = "dreamless-unaired-boxcar.ngrok-free.dev",
     [string]$GhUser        = "eunyyda",
     [string]$GhRepo        = "vowel-collector",
